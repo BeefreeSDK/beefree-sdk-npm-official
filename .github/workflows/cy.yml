@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - '*'
-    tags:
-      - v*
   pull_request:
     branches:
       - '*'
@@ -74,51 +72,3 @@ jobs:
 
       - name: Unit tests
         run: yarn test --all --cacheDirectory .jest-cache --watchAll false
-
-  release:
-    runs-on: ubuntu-latest
-    environment:
-      name: release
-    if: contains(github.ref, 'tag')
-    needs: build
-    permissions:
-      contents: read
-      id-token: write # required for npm trusted publishing (OIDC)
-    steps:
-    - uses: actions/checkout@v4.2.2
-
-    - name: Use Node Version 24.x
-      uses: actions/setup-node@v4
-      with:
-        registry-url: 'https://registry.npmjs.org'
-        node-version: '24.x'
-
-    - name: Ensure npm >= 11.5.1 (required for trusted publishing)
-      run: npm install -g npm@latest
-
-    - name: Get yarn cache directory path
-      id: yarn-cache-dir-path
-      run: echo "::set-output name=dir::$(yarn cache dir)"
-
-    - uses: actions/cache@v4.2.2
-      id: yarn-cache
-      with:
-        path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
-        key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-yarn-
-
-    - name: Install Dependencies
-      run: yarn --frozen-lockfile
-      if: steps.cache-yarn-cache.outputs.cache-hit != 'true' || steps.cache-node-modules.outputs.cache-hit != 'true'
-
-    - name: Build package
-      run: yarn build
-
-    - name: Publish package
-      run: |
-        if [[ "${{ github.ref }}" =~ -alpha\. ]] || [[ "${{ github.ref }}" =~ -beta\. ]] || [[ "${{ github.ref }}" =~ -feat- ]] || [[ "${{ github.ref }}" =~ -fix- ]]; then
-          npm publish --access public --tag unstable
-        else
-          npm publish --access public
-        fi

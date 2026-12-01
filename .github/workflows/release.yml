@@ -1,0 +1,114 @@
+name: Release
+
+# Started manually from the Actions tab (repo write access required).
+# The job waits for approval in the `release` environment before running any step.
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Version bump (auto = derived from conventional commits)'
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      prerelease:
+        description: 'Prerelease channel (none = stable release, master only; unstable = named after the branch)'
+        type: choice
+        options: [none, alpha, beta, unstable]
+        default: none
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+    permissions:
+      contents: write # push the release commit and tag (GITHUB_TOKEN)
+      id-token: write # npm trusted publishing (OIDC)
+    env:
+      HUSKY: '0' # no git hooks on the runner
+      BRANCH: ${{ github.ref_name }}
+      RELEASE_TYPE: ${{ inputs.release_type }}
+      PRERELEASE: ${{ inputs.prerelease }}
+    steps:
+      - name: Check ref
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "branch" ]; then
+            echo "::error::Releases must be started from a branch (got $GITHUB_REF)"
+            exit 1
+          fi
+          if [ "$PRERELEASE" = "none" ] && [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::Stable releases can only be started from master (got $GITHUB_REF)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0 # standard-version needs history and tags
+
+      - name: Use Node Version 24.x
+        uses: actions/setup-node@v4
+        with:
+          registry-url: 'https://registry.npmjs.org'
+          node-version: '24.x'
+
+      - name: Ensure npm >= 11.5.1 (required for trusted publishing)
+        run: npm install -g npm@latest
+
+      - name: Install Dependencies
+        run: yarn --frozen-lockfile
+
+      - name: Check Brand Rules schema and types
+        run: yarn test:brand-rules && yarn check:brand-rules
+
+      - name: Unit tests
+        run: yarn test --all --watchAll false
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Bump version, update CHANGELOG, commit and tag
+        run: |
+          args=()
+          if [ "$RELEASE_TYPE" != "auto" ]; then
+            args+=(--release-as "$RELEASE_TYPE")
+          fi
+          case "$PRERELEASE" in
+            none) ;;
+            alpha|beta) args+=(--prerelease "$PRERELEASE") ;;
+            # semver prerelease identifiers allow only [0-9A-Za-z-]
+            unstable) args+=(--prerelease "$(echo "$BRANCH" | sed 's/[^0-9A-Za-z-]/-/g')") ;;
+          esac
+          npx standard-version "${args[@]}"
+          echo "Releasing $(node -p "require('./package.json').version")" >> "$GITHUB_STEP_SUMMARY"
+
+      # after the bump: rollup injects package.json version into the bundle
+      - name: Build package
+        run: yarn build
+
+      - name: Ensure the branch has not moved since the release started
+        run: |
+          remote_sha=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::$BRANCH moved from $GITHUB_SHA to $remote_sha, start the release again"
+            exit 1
+          fi
+
+      - name: Publish package
+        run: |
+          if [ "$PRERELEASE" = "none" ]; then
+            npm publish --access public
+          else
+            npm publish --access public --tag unstable
+          fi
+
+      - name: Push release commit and tag
+        run: git push --follow-tags origin "HEAD:refs/heads/$BRANCH"
