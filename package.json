@@ -31,13 +31,7 @@
     "prestart": "yarn lint && yarn clean",
     "build": "rollup -c && yarn tsc",
     "prepare": "husky",
-    "lint": "eslint ./src --ext ts",
-    "prerelease": "git pull",
-    "release": "standard-version",
-    "postrelease": "git push --follow-tags --no-verify",
-    "release:alpha": "yarn prerelease && standard-version --prerelease alpha && yarn postrelease",
-    "release:beta": "yarn prerelease && standard-version --prerelease beta && yarn postrelease",
-    "release:unstable": "yarn prerelease && standard-version --prerelease $(git branch --show-current | sed 's/\\//-/g') && yarn postrelease"
+    "lint": "eslint ./src --ext ts"
   },
   "repository": {
     "type": "git",
